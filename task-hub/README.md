@@ -9,7 +9,7 @@ One dashboard for your Google Calendar events, Google Tasks, the Gmail messages 
 - **Team:** people from your calendar invites, ranked by how many meetings you have with them.
 - **Settings:** connection status, Pinboard sync and the time log.
 
-New to-dos you add are saved in Task Hub and pushed to Pinboard. Changes made in Pinboard come back on every sync (every 5 minutes by default), so the two stay in step.
+New to-dos you add go to your Pinboard reminders, and Pinboard reminders show up here. The two stay in step both ways.
 
 ## Run it
 
@@ -76,7 +76,28 @@ Google will warn that the app isn't verified. That's expected for a personal app
 
 ## Pinboard
 
-Pinboard runs through an adapter (`server/pinboard/`). The sync engine is built and tested: new items, edits and deletions go both ways, and when the same item changes on both sides, the newer edit wins. The adapter for your actual Pinboard isn't wired in yet. Until it is, `PINBOARD_ADAPTER=none` and to-dos stay in Task Hub. See `server/pinboard/README.md` for the adapter contract.
+Task Hub syncs both ways with your Pinboard app (github.com/fahadali63/pinboard). Each top-level Pinboard reminder appears as a Task Hub to-do, and each to-do you add in Task Hub becomes a Pinboard reminder.
+
+- **What syncs:** title, notes, due date and done. Subtasks, lists, flags and priority stay in Pinboard as they are.
+- **Repeating reminders:** ticking one off moves it to its next date, the same as in Pinboard. This uses Pinboard's own recurrence code, copied to `server/pinboard/vendor/`.
+- **Due dates:** a to-do with a due date becomes an all-day reminder at 9:00 in your Pinboard timezone.
+- **Conflicts:** if the same reminder changed in both apps since the last sync, the later edit wins. Deleting it in either app deletes it in the other.
+- **Timing:** changes you make in Task Hub go to Pinboard straight away. Changes made in Pinboard come back on the next sync (every 5 minutes, or click **Sync now**).
+
+### Setup
+1. In `task-hub/.env`, set:
+   ```
+   PINBOARD_ADAPTER=pinboard
+   PINBOARD_SUPABASE_URL=      # same as VITE_SUPABASE_URL in Pinboard's .env
+   PINBOARD_SUPABASE_ANON_KEY= # same as VITE_SUPABASE_ANON_KEY in Pinboard's .env
+   ```
+   Both values are public by design. Task Hub never needs the service-role key.
+2. Supabase has to accept Task Hub's Google sign-in. Do **one** of these:
+   - **Easiest:** use Pinboard's existing Google OAuth client for Task Hub. In Google Cloud, open the client in `VITE_GOOGLE_CLIENT_ID`, add `http://localhost:4000` and `http://localhost:4000/auth/google/callback` (steps 4 and 5 above), enable the three APIs in that project, and use that client's ID and secret in `task-hub/.env`.
+   - **Or:** keep a separate Task Hub client and add its Client ID in Supabase under **Authentication > Sign In / Providers > Google > Client IDs**. Separate multiple IDs with commas.
+3. Restart and click **Connect Google**. That one sign-in connects both Google and Pinboard, as the same account you use in Pinboard.
+
+Task Hub signs in to Pinboard as you, so Pinboard's row level security still applies: it can only see and change your own reminders. Reminders kept in Pinboard's no-account mode live only in that browser, so they can't sync. Sign in to Pinboard first.
 
 ## Where data lives
 
@@ -84,6 +105,7 @@ Pinboard runs through an adapter (`server/pinboard/`). The sync engine is built 
 |---|---|
 | Your to-dos | `data/todos.json` |
 | Google sign-in token | `data/google-token.json` |
+| Pinboard sign-in | `data/pinboard-session.json` |
 | Time tracker log | Your browser's local storage |
 
 `data/` and `.env` are gitignored.

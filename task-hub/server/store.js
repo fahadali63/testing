@@ -53,6 +53,7 @@ export function createTodo({ title, notes = '', due = null, pinboardId = null, c
     createdAt: now,
     updatedAt: now,
     syncedAt: null,
+    remoteUpdatedAt: null,
     deleted: false,
   };
   todos.push(todo);
@@ -63,7 +64,7 @@ export function createTodo({ title, notes = '', due = null, pinboardId = null, c
 export function updateTodo(id, patch) {
   const todo = getTodo(id);
   if (!todo) return null;
-  const allowed = ['title', 'notes', 'due', 'done', 'pinboardId', 'syncedAt', 'deleted'];
+  const allowed = ['title', 'notes', 'due', 'done', 'pinboardId', 'syncedAt', 'remoteUpdatedAt', 'deleted'];
   for (const key of allowed) if (key in patch) todo[key] = patch[key];
   if ('done' in patch) todo.completedAt = patch.done ? todo.completedAt || new Date().toISOString() : null;
   if (!patch._fromSync) todo.updatedAt = new Date().toISOString();

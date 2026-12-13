@@ -15,4 +15,6 @@ An adapter is a module that default-exports an object with:
 
 `PinboardItem` is `{ id, title, notes, due, done, updatedAt }` where `due` is `YYYY-MM-DD` or null and `updatedAt` is an ISO timestamp.
 
+`pinboard.js` is the adapter for the Pinboard app. It may also expose `configured()`, `account()`, `connectWithGoogleIdToken(idToken)` and `disconnect()`, which the server uses for sign-in.
+
 To add one: create `server/pinboard/<name>.js`, register it in `server/pinboard/index.js`, then set `PINBOARD_ADAPTER=<name>` in `.env`.

@@ -66,7 +66,8 @@ export async function handleCallback(code) {
   const { tokens } = await c.getToken(code);
   saveTokens(tokens);
   client = null;
-  return authedClient();
+  authedClient();
+  return tokens; // includes id_token, used to sign in to Pinboard as the same person
 }
 
 export function disconnect() {

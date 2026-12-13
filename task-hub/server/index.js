@@ -33,8 +33,20 @@ app.get('/auth/google/callback', wrap(async (req, res) => {
   if (req.query.error) return res.redirect('/?google=denied');
   if (!req.query.state || req.query.state !== oauthState) return res.status(400).send('OAuth state mismatch. Try connecting again.');
   oauthState = null;
-  await g.handleCallback(String(req.query.code));
-  res.redirect('/?google=connected');
+  const tokens = await g.handleCallback(String(req.query.code));
+  let pinboardResult = '';
+  const adapter = pinboard.getAdapter();
+  if (adapter.connectWithGoogleIdToken && tokens.id_token) {
+    try {
+      await adapter.connectWithGoogleIdToken(tokens.id_token);
+      pinboard.syncAll();
+      pinboardResult = '&pinboard=connected';
+    } catch (err) {
+      console.error('Pinboard sign-in failed:', err.message);
+      pinboardResult = '&pinboard=failed&reason=' + encodeURIComponent(err.message);
+    }
+  }
+  res.redirect('/?google=connected' + pinboardResult);
 }));
 
 app.post('/auth/google/disconnect', (req, res) => {
@@ -95,6 +107,12 @@ app.patch('/api/google-tasks/:listId/:taskId', wrap(async (req, res) => {
   await g.setTaskDone(req.params.listId, req.params.taskId, Boolean(req.body?.done));
   res.json({ ok: true });
 }));
+
+app.post('/api/pinboard/disconnect', (req, res) => {
+  const adapter = pinboard.getAdapter();
+  if (adapter.disconnect) adapter.disconnect();
+  res.json({ ok: true });
+});
 
 app.post('/api/pinboard/sync', wrap(async (req, res) => {
   res.json(await pinboard.syncAll());
