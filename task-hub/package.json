@@ -3,16 +3,22 @@
   "version": "1.0.0",
   "description": "One dashboard for Google Calendar, Google Tasks, Gmail and Pinboard to-dos.",
   "type": "module",
-  "main": "server/index.js",
+  "main": "server/local.js",
   "scripts": {
-    "start": "node --env-file-if-exists=.env server/index.js",
-    "dev": "node --watch --env-file-if-exists=.env server/index.js"
+    "start": "node --env-file-if-exists=.env server/local.js",
+    "dev": "node --watch --env-file-if-exists=.env server/local.js"
   },
   "engines": {
     "node": ">=22.9"
   },
   "dependencies": {
-    "express": "^4.21.2",
-    "googleapis": "^187.0.0"
+    "@googleapis/calendar": "^20.2.0",
+    "@googleapis/gmail": "^22.2.0",
+    "@googleapis/oauth2": "^10.0.1",
+    "@googleapis/tasks": "^19.0.0",
+    "@hono/node-server": "^2.1.11",
+    "@netlify/blobs": "^11.1.13",
+    "google-auth-library": "^11.4.0",
+    "hono": "^5.0.2"
   }
 }

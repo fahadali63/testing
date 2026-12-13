@@ -1,43 +1,27 @@
-// Local to-do store. A JSON file is enough for one person and keeps setup at zero.
-import { readFileSync, writeFileSync, mkdirSync, existsSync, renameSync } from 'node:fs';
+// To-do store. Loaded per request (or per sync run) and flushed when it changes.
 import { randomUUID } from 'node:crypto';
-import path from 'node:path';
+import { slot } from './kv.js';
 
-const DATA_DIR = path.resolve(process.env.DATA_DIR || 'data');
-const FILE = path.join(DATA_DIR, 'todos.json');
+const data = slot('todos', () => []);
+const todos = () => data.get();
 
-function load() {
-  if (!existsSync(FILE)) return [];
-  try {
-    return JSON.parse(readFileSync(FILE, 'utf8'));
-  } catch {
-    return [];
-  }
-}
-
-let todos = load();
-
-function save() {
-  mkdirSync(DATA_DIR, { recursive: true });
-  const tmp = FILE + '.tmp';
-  writeFileSync(tmp, JSON.stringify(todos, null, 2));
-  renameSync(tmp, FILE);
-}
+export const load = () => data.load();
+export const flush = () => data.flush();
 
 export function listTodos() {
-  return todos.filter((t) => !t.deleted);
+  return todos().filter((t) => !t.deleted);
 }
 
 export function allTodosIncludingDeleted() {
-  return todos;
+  return todos();
 }
 
 export function getTodo(id) {
-  return todos.find((t) => t.id === id);
+  return todos().find((t) => t.id === id);
 }
 
 export function findByPinboardId(pinboardId) {
-  return todos.find((t) => t.pinboardId === pinboardId);
+  return todos().find((t) => t.pinboardId === pinboardId);
 }
 
 export function createTodo({ title, notes = '', due = null, pinboardId = null, completedAt = null }) {
@@ -56,8 +40,8 @@ export function createTodo({ title, notes = '', due = null, pinboardId = null, c
     remoteUpdatedAt: null,
     deleted: false,
   };
-  todos.push(todo);
-  save();
+  todos().push(todo);
+  data.touch();
   return todo;
 }
 
@@ -69,7 +53,7 @@ export function updateTodo(id, patch) {
   if ('done' in patch) todo.completedAt = patch.done ? todo.completedAt || new Date().toISOString() : null;
   if (!patch._fromSync) todo.updatedAt = new Date().toISOString();
   else if (patch.updatedAt) todo.updatedAt = patch.updatedAt;
-  save();
+  data.touch();
   return todo;
 }
 

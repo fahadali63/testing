@@ -1,10 +1,10 @@
-// Google OAuth + Calendar, Tasks and Gmail reads. Tokens are kept in data/google-token.json.
-import { google } from 'googleapis';
-import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from 'node:fs';
-import path from 'node:path';
-
-const DATA_DIR = path.resolve(process.env.DATA_DIR || 'data');
-const TOKEN_FILE = path.join(DATA_DIR, 'google-token.json');
+// Google OAuth + Calendar, Tasks and Gmail reads. Tokens are kept in the "google-token" slot.
+import { OAuth2Client } from 'google-auth-library';
+import { calendar as calendarApi } from '@googleapis/calendar';
+import { tasks as tasksApiFactory } from '@googleapis/tasks';
+import { gmail as gmailApi } from '@googleapis/gmail';
+import { oauth2 as oauth2Api } from '@googleapis/oauth2';
+import { slot } from './kv.js';
 
 export const SCOPES = [
   'https://www.googleapis.com/auth/calendar.readonly',
@@ -15,63 +15,56 @@ export const SCOPES = [
   'profile',
 ];
 
+const tokens = slot('google-token', () => null);
+export const load = () => tokens.load();
+export const flush = () => tokens.flush();
+
 export function isConfigured() {
   return Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
 }
 
-function makeClient() {
-  const port = process.env.PORT || 4000;
-  return new google.auth.OAuth2(
-    process.env.GOOGLE_CLIENT_ID,
-    process.env.GOOGLE_CLIENT_SECRET,
-    process.env.GOOGLE_REDIRECT_URI || `http://localhost:${port}/auth/google/callback`,
-  );
+// The redirect URI follows the address the app is served from, unless set explicitly.
+function makeClient(origin) {
+  const redirect = process.env.GOOGLE_REDIRECT_URI || (origin ? `${origin}/auth/google/callback` : undefined);
+  return new OAuth2Client({ clientId: process.env.GOOGLE_CLIENT_ID, clientSecret: process.env.GOOGLE_CLIENT_SECRET, redirectUri: redirect });
 }
 
 let client = null;
+let clientFor = null;
 
 function authedClient() {
-  if (client) return client;
-  if (!isConfigured() || !existsSync(TOKEN_FILE)) return null;
+  const current = tokens.get();
+  if (!isConfigured() || !current) return null;
+  if (client && clientFor === current) return client;
   client = makeClient();
-  client.setCredentials(JSON.parse(readFileSync(TOKEN_FILE, 'utf8')));
-  client.on('tokens', (tokens) => {
+  client.setCredentials(current);
+  client.on('tokens', (fresh) => {
     // Google only sends refresh_token on first consent, so merge instead of overwrite.
-    const current = existsSync(TOKEN_FILE) ? JSON.parse(readFileSync(TOKEN_FILE, 'utf8')) : {};
-    saveTokens({ ...current, ...tokens });
+    const merged = { ...tokens.get(), ...fresh };
+    tokens.set(merged);
+    clientFor = merged;
   });
+  clientFor = current;
   return client;
-}
-
-function saveTokens(tokens) {
-  mkdirSync(DATA_DIR, { recursive: true });
-  writeFileSync(TOKEN_FILE, JSON.stringify(tokens, null, 2), { mode: 0o600 });
 }
 
 export function isConnected() {
   return Boolean(authedClient());
 }
 
-export function authUrl(state) {
-  return makeClient().generateAuthUrl({
-    access_type: 'offline',
-    prompt: 'consent',
-    scope: SCOPES,
-    state,
-  });
+export function authUrl(origin, state) {
+  return makeClient(origin).generateAuthUrl({ access_type: 'offline', prompt: 'consent', scope: SCOPES, state });
 }
 
-export async function handleCallback(code) {
-  const c = makeClient();
-  const { tokens } = await c.getToken(code);
-  saveTokens(tokens);
+export async function handleCallback(origin, code) {
+  const { tokens: fresh } = await makeClient(origin).getToken(code);
+  tokens.set(fresh);
   client = null;
-  authedClient();
-  return tokens; // includes id_token, used to sign in to Pinboard as the same person
+  return fresh; // includes id_token, used to sign in to Pinboard as the same person
 }
 
 export function disconnect() {
-  if (existsSync(TOKEN_FILE)) rmSync(TOKEN_FILE);
+  tokens.set(null);
   client = null;
 }
 
@@ -87,17 +80,16 @@ function requireClient() {
 
 export async function getProfile() {
   const auth = requireClient();
-  const { data } = await google.oauth2({ version: 'v2', auth }).userinfo.get();
+  const { data } = await oauth2Api({ version: 'v2', auth }).userinfo.get();
   return { name: data.name, email: data.email, picture: data.picture };
 }
 
 export async function getEvents(days = Number(process.env.CALENDAR_DAYS || 14)) {
   const auth = requireClient();
-  const calendar = google.calendar({ version: 'v3', auth });
   const start = new Date();
   start.setHours(0, 0, 0, 0);
   const end = new Date(start.getTime() + days * 86400000);
-  const { data } = await calendar.events.list({
+  const { data } = await calendarApi({ version: 'v3', auth }).events.list({
     calendarId: 'primary',
     timeMin: start.toISOString(),
     timeMax: end.toISOString(),
@@ -124,19 +116,13 @@ export async function getEvents(days = Number(process.env.CALENDAR_DAYS || 14)) 
 
 export async function getTasks() {
   const auth = requireClient();
-  const tasksApi = google.tasks({ version: 'v1', auth });
-  const { data: lists } = await tasksApi.tasklists.list({ maxResults: 100 });
+  const api = tasksApiFactory({ version: 'v1', auth });
+  const { data: lists } = await api.tasklists.list({ maxResults: 100 });
   const out = [];
   for (const list of lists.items || []) {
     let pageToken;
     do {
-      const { data } = await tasksApi.tasks.list({
-        tasklist: list.id,
-        showCompleted: true,
-        showHidden: true,
-        maxResults: 100,
-        pageToken,
-      });
+      const { data } = await api.tasks.list({ tasklist: list.id, showCompleted: true, showHidden: true, maxResults: 100, pageToken });
       for (const t of data.items || []) {
         if (!t.title) continue;
         out.push({
@@ -160,7 +146,7 @@ export async function getTasks() {
 
 export async function setTaskDone(listId, taskId, done) {
   const auth = requireClient();
-  const { data } = await google.tasks({ version: 'v1', auth }).tasks.patch({
+  const { data } = await tasksApiFactory({ version: 'v1', auth }).tasks.patch({
     tasklist: listId,
     task: taskId,
     requestBody: done ? { status: 'completed' } : { status: 'needsAction', completed: null },
@@ -170,17 +156,11 @@ export async function setTaskDone(listId, taskId, done) {
 
 export async function getMailTasks(query = process.env.GMAIL_QUERY || 'is:starred OR (is:important is:unread newer_than:7d)') {
   const auth = requireClient();
-  const gmail = google.gmail({ version: 'v1', auth });
+  const gmail = gmailApi({ version: 'v1', auth });
   const { data } = await gmail.users.messages.list({ userId: 'me', q: query, maxResults: 25 });
-  const messages = data.messages || [];
   const details = await Promise.all(
-    messages.map((m) =>
-      gmail.users.messages.get({
-        userId: 'me',
-        id: m.id,
-        format: 'metadata',
-        metadataHeaders: ['Subject', 'From', 'Date'],
-      }),
+    (data.messages || []).map((m) =>
+      gmail.users.messages.get({ userId: 'me', id: m.id, format: 'metadata', metadataHeaders: ['Subject', 'From', 'Date'] }),
     ),
   );
   return details.map(({ data: m }) => {

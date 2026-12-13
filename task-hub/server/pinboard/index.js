@@ -98,8 +98,28 @@ export async function syncAll() {
   return syncStatus();
 }
 
+// Load and save everything sync touches: the to-do store and the adapter's own state.
+export async function load() {
+  const a = getAdapter();
+  await Promise.all([store.load(), a.load ? a.load() : null]);
+}
+
+export async function flush() {
+  const a = getAdapter();
+  await Promise.all([store.flush(), a.flush ? a.flush() : null]);
+}
+
+// One full sync run with its own load and save, for the timer and the scheduled function.
+export async function runSync() {
+  await load();
+  const status = await syncAll();
+  await flush();
+  return status;
+}
+
+// Local only: on Netlify the scheduled function does this.
 export function startSyncLoop() {
   const minutes = Number(process.env.PINBOARD_SYNC_MINUTES || 5);
-  syncAll();
-  return setInterval(syncAll, Math.max(1, minutes) * 60000);
+  runSync();
+  return setInterval(runSync, Math.max(1, minutes) * 60000);
 }

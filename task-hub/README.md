@@ -99,13 +99,41 @@ Task Hub syncs both ways with your Pinboard app (github.com/fahadali63/pinboard)
 
 Task Hub signs in to Pinboard as you, so Pinboard's row level security still applies: it can only see and change your own reminders. Reminders kept in Pinboard's no-account mode live only in that browser, so they can't sync. Sign in to Pinboard first.
 
+## Deploy on Netlify
+
+Task Hub is set up to deploy as a Netlify project with `task-hub/` as the base directory:
+
+- `public/` is served as static files.
+- `netlify/functions/api.mjs` serves every `/api` and `/auth` route.
+- `netlify/functions/pinboard-sync.mjs` runs the Pinboard sync every 5 minutes.
+- To-dos and sign-in tokens are kept in Netlify Blobs (store `taskhub`).
+
+**Access:** keep **team login** on for all deploys (Project configuration > Access & security > Visitor access). Only people logged in to your Netlify team can open the site. The API also refuses any request without a Netlify login, so if protection is ever switched off, your data stays locked.
+
+**Environment variables** (Project configuration > Environment variables):
+
+| Name | Value |
+|---|---|
+| `GOOGLE_CLIENT_ID` | From your Google OAuth client |
+| `GOOGLE_CLIENT_SECRET` | From your Google OAuth client. Mark it as secret. |
+| `PINBOARD_ADAPTER` | `pinboard` |
+| `PINBOARD_SUPABASE_URL` | Same as Pinboard's `VITE_SUPABASE_URL` |
+| `PINBOARD_SUPABASE_ANON_KEY` | Same as Pinboard's `VITE_SUPABASE_ANON_KEY` |
+
+Don't set `GOOGLE_REDIRECT_URI` on Netlify: the app works it out from the site address. In Google Cloud, add the site to your OAuth client:
+
+- Authorized JavaScript origin: `https://<your-site>.netlify.app`
+- Authorized redirect URI: `https://<your-site>.netlify.app/auth/google/callback`
+
+After changing environment variables, redeploy.
+
 ## Where data lives
 
 | What | Where |
 |---|---|
-| Your to-dos | `data/todos.json` |
-| Google sign-in token | `data/google-token.json` |
-| Pinboard sign-in | `data/pinboard-session.json` |
+| Your to-dos | `data/todos.json` locally, Netlify Blobs when deployed |
+| Google sign-in token | `data/google-token.json` locally, Netlify Blobs when deployed |
+| Pinboard sign-in | `data/pinboard-session.json` locally, Netlify Blobs when deployed |
 | Time tracker log | Your browser's local storage |
 
 `data/` and `.env` are gitignored.

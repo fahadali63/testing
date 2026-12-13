@@ -1,0 +1,7 @@
+# Deploy with this folder (task-hub/) as the base directory.
+[build]
+  publish = "public"
+
+[functions]
+  directory = "netlify/functions"
+  node_bundler = "esbuild"

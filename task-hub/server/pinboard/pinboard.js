@@ -6,25 +6,18 @@
 //
 // Mapping: a Pinboard top-level reminder (parent_id is null) is one Task Hub to-do.
 // Subtasks, lists, flags and priorities stay in Pinboard untouched.
-import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from 'node:fs';
-import path from 'node:path';
+import { slot } from '../kv.js';
 import { nextDue } from './vendor/recur.js';
 import { localParts, zonedToUtc, ymdOf, guessTimezone } from './vendor/time.js';
 
-const DATA_DIR = path.resolve(process.env.DATA_DIR || 'data');
-const SESSION_FILE = path.join(DATA_DIR, 'pinboard-session.json');
 const URL_ = () => (process.env.PINBOARD_SUPABASE_URL || '').replace(/\/+$/, '');
 const KEY = () => process.env.PINBOARD_SUPABASE_ANON_KEY || '';
 const FIELDS = 'id,title,notes,due_at,all_day,repeat,completed_at,updated_at';
 
-let session = existsSync(SESSION_FILE) ? JSON.parse(readFileSync(SESSION_FILE, 'utf8')) : null;
+const sessionSlot = slot('pinboard-session', () => null);
 let timezone = null;
-
-function saveSession(s) {
-  session = s;
-  mkdirSync(DATA_DIR, { recursive: true });
-  writeFileSync(SESSION_FILE, JSON.stringify(s, null, 2), { mode: 0o600 });
-}
+const session = () => sessionSlot.get();
+const saveSession = (s) => sessionSlot.set(s);
 
 const configured = () => Boolean(URL_() && KEY());
 
@@ -45,18 +38,17 @@ async function authCall(grant, body) {
 }
 
 async function token() {
-  if (!session) throw new Error('Pinboard is not connected');
-  if (session.expires_at - 60 < Date.now() / 1000) {
+  if (!session()) throw new Error('Pinboard is not connected');
+  if (session().expires_at - 60 < Date.now() / 1000) {
     try {
-      saveSession(await authCall('refresh_token', { refresh_token: session.refresh_token }));
+      saveSession(await authCall('refresh_token', { refresh_token: session().refresh_token }));
     } catch (err) {
       // A dead refresh token means the user has to connect again.
-      rmSync(SESSION_FILE, { force: true });
-      session = null;
+      saveSession(null);
       throw new Error(`Pinboard sign-in expired. Connect again. (${err.message})`);
     }
   }
-  return session.access_token;
+  return session().access_token;
 }
 
 async function rest(pathAndQuery, { method = 'GET', body } = {}) {
@@ -80,7 +72,7 @@ async function rest(pathAndQuery, { method = 'GET', body } = {}) {
 async function tz() {
   if (timezone) return timezone;
   try {
-    const rows = await rest(`profiles?select=timezone&id=eq.${session.user.id}`);
+    const rows = await rest(`profiles?select=timezone&id=eq.${session().user.id}`);
     timezone = rows?.[0]?.timezone || guessTimezone();
   } catch {
     timezone = guessTimezone();
@@ -108,20 +100,21 @@ async function dueAt(ymd) {
 
 export default {
   name: 'Pinboard',
-  isReady: () => configured() && Boolean(session),
+  isReady: () => configured() && Boolean(session()),
   configured,
-  account: () => (session ? session.user : null),
+  account: () => (session() ? session().user : null),
+  load: () => sessionSlot.load(),
+  flush: () => sessionSlot.flush(),
 
   async connectWithGoogleIdToken(idToken) {
     if (!configured()) throw new Error('Set PINBOARD_SUPABASE_URL and PINBOARD_SUPABASE_ANON_KEY first');
     saveSession(await authCall('id_token', { provider: 'google', id_token: idToken }));
     timezone = null;
-    return session.user;
+    return session().user;
   },
 
   disconnect() {
-    rmSync(SESSION_FILE, { force: true });
-    session = null;
+    saveSession(null);
     timezone = null;
   },
 
